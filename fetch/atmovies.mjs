@@ -37,11 +37,13 @@ const BASE = 'https://www.atmovies.com.tw';
 // （實測 a01 是基隆，不是台北）、a03=桃園、a35=新竹、a04=台中、a06=台南、a07=高雄。
 // 白名單只收「非九大連鎖」的獨立單館／二輪戲院，逐一查證經營者後才收錄（見各行註解），
 // 且與 fetch/arthouse.mjs 互不重複。
-// 光點台北、真善美、TFAI 已由 fetch/arthouse2.mjs 抓官方／售票來源，
-// 從這裡移除避免同一場次兩個來源、標籤不一致時冒出重複。
+// 真善美、TFAI 由 fetch/arthouse2.mjs 抓官方／售票來源。
+// 光點台北另保留已核對的文字版備援；逐館逐日選官方優先，不重複上架。
 const ARTHOUSE = {
   // -- 使用者指名／本任務起因：查「愛重奏」在誠品／光點查不到 --
   t02a08: { name: '誠品電影院', area: '台北市', region: 'a02', official: 'https://meet.eslite.com/tw/tc/gallery/movieschedule/201803020001' }, // 官網 arthouse.eslite.com 是舊式 ASP.NET WebForms，純 GET 抓不到場次時間
+  // 2026-12-06 核對地區名錄、地址、官網及五天文字場次；不限於月曆圖片。
+  t02d20: { name: '光點台北電影院', area: '台北市', region: 'a02', official: 'https://www.spot.org.tw/schedule/schedule_one.html' },
 
   // -- 使用者指名的其餘藝文館 --
   // 注意：TFAI 開眼頁面本身也只有一張場次看板圖（<div class="theaterboard"><img.../></div>），

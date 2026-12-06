@@ -14,13 +14,11 @@
 //   日期推算（唯一會跨年的情況是今天 12 月、場次落在下一年 1 月）。
 //   官網沒有標廳別（片場提供 A/B 兩廳但場次表不分），hall 一律 null。
 //
-// 光點台北電影院（台北之家）：月節目表首頁（schedule/schedule_one.html）確認過真的是
-//   整頁 JPG 圖片，如題目所述；但每部片另有一張「文字版」電影介紹頁：
-//   movies/{YYYYMM}/m{N}/movies{YYYYMM}_m{N}.html（N 從 1 開始連號，站方沒有目錄頁，
-//   逐一遞增探到 404 為止），裡面除了片名/英文片名/導演/年份/分級，還有一個
-//   「本片放映時刻」表格（沒場次時只有「schedule」這個沒被替換掉的樣板字、無表格，
-//   代表該片本月/次月尚未排片，略過）。同時抓當月與下個月，下個月站方通常還沒排滿
-//   （只有零星幾部片有頁面），照實抓多少算多少。
+// 光點台北電影院（台北之家）：先循官網首頁正在放映的電影連結，包含仍使用上個月
+//   網址的續映電影；另保留本月／次月最多20頁的預覽探查。只有404可結束預覽探查，
+//   不能把503或逾時當成片單結束。lib/spot-taipei.mjs 解析「本片放映時刻」的實際
+//   表格，支援日期 rowspan，保留同一天多場；不從月曆圖片猜時刻。
+//   三館各自保存更新結果，失敗保留原時間；光點台北另有開眼逐館逐日備援。
 //
 // 國家電影及視聽文化中心 TFAI：官網 tfai.org.tw 本身也被 Cloudflare 擋下（headless
 //   瀏覽器一樣 403，和 curl 一樣的下場，不是單純 UA 問題）。但 TFAI 的售票／節目資訊
@@ -55,7 +53,12 @@
 //   誠品電影院無關（那是另一個賣演唱會/展覽票的平台，誠品電影院官網本身沒有連過去）。
 //   這一館目前真的抓不到未來場次，留給下一輪重新評估（例如若官網哪天換版、或誠品
 //   自己也上架 OPENTIX）。
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { politeFetch, saveRecords, normTitle, todayISO } from '../lib/common.mjs';
+import { fetchSpotTaipei } from '../lib/spot-taipei.mjs';
+import { refreshCinemas } from '../lib/source-refresh.mjs';
 
 const decode = (s) =>
   (s || '')
@@ -65,9 +68,6 @@ const decode = (s) =>
     .replace(/&#39;/g, "'")
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>');
-
-// 分級簡碼 → 中文全稱（光點台北官網用單字代碼標分級，同 fetch/arthouse.mjs 光點華山那段）
-const RATING = { 護: '保護級', 普: '普遍級', 輔: '輔導級', 輔12: '輔12級', 輔15: '輔15級', 限: '限制級' };
 
 // 片名尾端常見的「特別場/影展單元/數位修復」括號註記，剝出來當 tags（同 fetch/arthouse.mjs
 // 光點華山那段的做法），標題本身留乾淨的片名。
@@ -134,75 +134,6 @@ async function fetchWonderful() {
     }
   }
   console.log(`真善美劇院: ${records.length} 筆`);
-  return records;
-}
-
-// ---------- 光點台北電影院（台北之家） ----------
-function nextYYYYMM(yyyymm) {
-  const y = Number(yyyymm.slice(0, 4));
-  const m = Number(yyyymm.slice(4, 6));
-  return m === 12 ? `${y + 1}01` : `${y}${String(m + 1).padStart(2, '0')}`;
-}
-
-async function fetchSpotTaipei() {
-  const BASE = 'https://www.spot.org.tw';
-  const thisMonth = todayISO().slice(0, 7).replace('-', '');
-  const months = [thisMonth, nextYYYYMM(thisMonth)];
-
-  const records = [];
-  for (const ym of months) {
-    const urlYear = Number(ym.slice(0, 4));
-    const urlMonth = Number(ym.slice(4, 6));
-    for (let n = 1; n <= 20; n++) {
-      const url = `${BASE}/movies/${ym}/m${n}/movies${ym}_m${n}.html`;
-      let html;
-      try {
-        html = await politeFetch(url);
-      } catch {
-        break; // 連號到底，第一次 404 就代表這個月沒有更多片了
-      }
-
-      const titleM = html.match(/<td class="movie_title">([^<]*)<\/td>/);
-      if (!titleM) continue;
-      // class="movie_title_eng" 同時出現在外層 <td>（緊接著一個 <table>，抓到的是空字串）
-      // 跟內層真正放英文片名的 <td> 上，且結尾有的接 <br />、有的直接 </td>，兩種都要吃
-      const engMatches = [...html.matchAll(/class="movie_title_eng">([^<]*)/g)].map((m) => m[1].trim()).filter(Boolean);
-      const movieEnRaw = engMatches.length ? engMatches[0] : null;
-      const metaM = html.match(/<td class="movie_dir"><p>([\s\S]*?)<\/p>/);
-      let rating = null;
-      if (metaM) {
-        // 這行本身可能夾雜 <br /> 之類的標籤（分級碼常常剛好在 </p> 前一個 <br />），先去標籤再切
-        const clean = decode(metaM[1].replace(/<[^>]+>/g, ' '));
-        const parts = clean.split('|').map((s) => s.trim()).filter(Boolean);
-        const code = parts.length ? parts[parts.length - 1] : null;
-        rating = code ? RATING[code] || code : null;
-      }
-
-      const { title: baseTitle, tags: titleTags } = stripTrailingTag(decode(titleM[1]));
-      const movie = normTitle(baseTitle);
-      if (!movie) continue;
-      const movieEn = movieEnRaw ? decode(movieEnRaw).trim() : null;
-
-      for (const sm of html.matchAll(/<td>(\d{1,2})\/(\d{1,2})\([^)]*\)<\/td>\s*<td>(\d{1,2}:\d{2})<\/td>/g)) {
-        const [, mo, day, time] = sm;
-        const year = urlMonth === 12 && Number(mo) === 1 ? urlYear + 1 : urlYear;
-        records.push({
-          source: 'arthouse2',
-          cinema: '光點台北電影院',
-          area: '台北市',
-          movie,
-          movieEn,
-          rating,
-          date: `${year}-${String(mo).padStart(2, '0')}-${day.padStart(2, '0')}`,
-          time: time.padStart(5, '0'),
-          hall: null, // 單廳影院，官網不特別標廳名
-          tags: titleTags,
-          url,
-        });
-      }
-    }
-  }
-  console.log(`光點台北電影院: ${records.length} 筆`);
   return records;
 }
 
@@ -305,5 +236,21 @@ async function fetchTfai() {
   return records;
 }
 
-const records = [...(await fetchWonderful()), ...(await fetchSpotTaipei()), ...(await fetchTfai())];
-await saveRecords(new URL('../data/arthouse2.json', import.meta.url).pathname, records);
+export async function fetchArthouse2({ previous = [], status = {}, today = todayISO(), timestamp, log,
+  wonderful = fetchWonderful, spot = fetchSpotTaipei, tfai = fetchTfai } = {}) {
+  return refreshCinemas({ source: 'arthouse2', previous, status, today, timestamp, log, loaders: [
+    { cinema: '真善美戲院', area: '台北市', url: 'https://wonderful.movie.com.tw/time', load: wonderful },
+    { cinema: '光點台北電影院', area: '台北市', url: 'https://www.spot.org.tw/schedule/schedule_one.html', load: () => spot({ today }) },
+    { cinema: '國家電影及視聽文化中心', area: '新北市', url: 'https://www.opentix.life/o/tfai', load: tfai },
+  ] });
+}
+
+async function main() {
+  const path = fileURLToPath(new URL('../data/arthouse2.json', import.meta.url));
+  let previous = [], status = {};
+  try { previous = JSON.parse(await readFile(path, 'utf8')); } catch {}
+  try { status = JSON.parse(await readFile(new URL('../data/_status.json', import.meta.url), 'utf8')); } catch {}
+  const { records, cinemas } = await fetchArthouse2({ previous, status });
+  await saveRecords(path, records, { cinemas, parserVersion: 2 });
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

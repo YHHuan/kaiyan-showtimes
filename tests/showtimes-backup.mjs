@@ -45,8 +45,8 @@ test('秀泰 15 館加入正式抓取清單，已核實代碼／地區沿用官�
     assert.equal(CINEMAS[code], c);
     assert.equal(c.official, 'https://www.showtimes.com.tw/ticketing');
   }
-  assert.equal(Object.keys(CINEMAS).length, 56, '保留原本 51 館並補回喜樂時代與樂聲 5 館');
-  assert.equal(new Set(Object.values(CINEMAS).map(c => c.name)).size, 56);
+  assert.equal(Object.keys(CINEMAS).length, 57, '保留原本 51 館、喜樂時代與樂聲 5 館，再加光點台北備援');
+  assert.equal(new Set(Object.values(CINEMAS).map(c => c.name)).size, 57);
 });
 
 test('喜樂時代與樂聲使用已核對的開眼代碼，沿用官方館名避免收藏分裂', () => {
