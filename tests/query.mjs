@@ -12,10 +12,11 @@ const samples = [
   [1, 2, 0, 780, 0], [1, 2, 0, 1200, 0], [1, 2, 0, 60, 0],
   [1, 2, 1, 120, 0], [1, 2, 1, 241, 0], [1, 2, 1, 780, 0], [1, 2, 2, 60, 0],
   [2, 3, 0, 1080, 0], [2, 4, 0, 1080, 0],
+  [0, 5, 1, 1260, 0], [1, 5, 2, 1080, 0],
 ];
 const data = {
   cinemas: [['台北測試影城', '台北市'], ['台中測試影城', '台中市'], ['台南測試影城', '台南市']],
-  movies: [['台北物語', 'Taipei Story', '普'], ['蜘蛛人：重生日', 'Spider-Man', '普'], ['未知片長電影', '', '普'], ['氣氛', 'Atmosphere', '普'], ['台北物語2', '', '普']],
+  movies: [['台北物語', 'Taipei Story', '普'], ['蜘蛛人：重生日', 'Spider-Man', '普'], ['未知片長電影', '', '普'], ['氣氛', 'Atmosphere', '普'], ['台北物語2', '', '普'], ['南國再見，南國', 'Goodbye South, Goodbye', '輔12']],
   dates: ['2030-03-09', '2030-03-10', '2030-03-11'], halls: ['大廳'], tags: ['數位・英語', '4DX・英語', 'ULTRA 3D・英語'],
   urls: ['https://example.org/book?date={d}'], prices: [], geo: [], meta: { 0: { d: 90 }, 1: { d: 90 }, 3: { d: 90 }, 4: { d: 90 } }, sprite: null,
   packed: samples.map(([ci, mi, di, mins, ti]) => [ci, mi, di, 0, ti, 0, mins].map(n => n.toString(36)).join(',')).join(';'),
@@ -85,6 +86,20 @@ try {
   assert.deepEqual(await query('蜘蛛人4D台中', { d: '2030-03-10' }), ['台中測試影城']);
   assert.deepEqual(await query('蜘蛛人4D台中'), [], 'ULTRA 3D 不屬於 4D');
   assert.deepEqual(await query('蜘蛛人ULTRA3D台中'), ['台中測試影城']);
+  assert.deepEqual(await query('南國 再見南國'), [], '預售電影不應改標成今天上映');
+  const nextDate = page.locator('[data-action="next-showtime-date"]');
+  assert.match(await page.locator('.empty').innerText(), /其他日期已收錄 2 場.*2030-03-10/);
+  await nextDate.click();
+  assert.deepEqual(await page.locator('#list .card h2').allTextContents(), ['台北測試影城']);
+  assert.equal(new URL(page.url()).searchParams.get('d'), '2030-03-10');
+  await query('南國再見南國台中');
+  assert.match(await nextDate.innerText(), /2030-03-11/);
+  await nextDate.click();
+  assert.deepEqual(await page.locator('#list .card h2').allTextContents(), ['台中測試影城'], '換日期仍保留原搜尋的地區');
+  await query('南國再見南國4D');
+  assert.equal(await nextDate.count(), 0, '其他日期也沒有正確規格時不可暗中放寬');
+  await query('不存在的電影');
+  assert.equal(await nextDate.count(), 0, '未收錄不能杜撰未來場次');
   await page.goto(base + '?m=台北物語&v=plan');
   assert.equal(await page.locator('#vMovie').getAttribute('aria-pressed'), 'true', '單片網址不應混入時間檢視');
 

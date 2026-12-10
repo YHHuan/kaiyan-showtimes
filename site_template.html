@@ -1242,7 +1242,7 @@ var DATA = __DATA__;
     return corpus.indexOf(intent.text) >= 0;
   }
 
-  function filtered() {
+  function filtered(ignoreDate) {
     var di = D.indexOf(state.date);
     var window = state.view === "plan" ? planWindow() : null;
     var q = state.q;
@@ -1255,8 +1255,8 @@ var DATA = __DATA__;
         if (start < window.start || start > window.end) continue;
       } else if (state.movie != null) {
         if (r[1] !== state.movie) continue;
-        if (state.dates.length && state.dates.indexOf(D[r[2]]) < 0) continue;
-      } else if (r[2] !== di) continue;
+        if (!ignoreDate && state.dates.length && state.dates.indexOf(D[r[2]]) < 0) continue;
+      } else if (!ignoreDate && r[2] !== di) continue;
       if (state.area !== "全部" && C[r[0]][1] !== state.area) continue;
       if (!slotOk(r[5])) continue;
       if (state.lang !== "all" && TAG_LANG[r[4]] !== state.lang) continue;
@@ -2137,6 +2137,26 @@ var DATA = __DATA__;
         var showToday = el("button", "clear", "顯示今天已開演場次");
         showToday.onclick = function () { state.showPast = true; render(); };
         e.appendChild(showToday);
+      }
+      // A search on today's default date must not imply an upcoming film is absent.
+      // Relax only the date, keeping area, format, favorites and all other choices.
+      if (state.q && state.view !== "plan") {
+        var future = filtered(true).filter(function (r) {
+          return rowStart(r) >= Date.parse(NOW.date + "T00:00:00+08:00") + NOW.mins * 60000;
+        }).sort(function (a, b) { return rowStart(a) - rowStart(b); });
+        if (future.length) {
+          var nextDate = D[future[0][2]];
+          e.appendChild(el("div", null, "其他日期已收錄 " + future.length + " 場，最近是 " + nextDate + "。地區與其他篩選會保留。"));
+          var showFuture = el("button", "clear", "查看 " + nextDate + " 的場次");
+          showFuture.dataset.action = "next-showtime-date";
+          showFuture.onclick = function () {
+            if (state.movie != null) state.dates = [nextDate];
+            else state.date = nextDate;
+            state.limit = 40;
+            render();
+          };
+          e.appendChild(showFuture);
+        }
       }
       list.appendChild(e);
       return;
