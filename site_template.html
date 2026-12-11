@@ -1158,7 +1158,7 @@ var DATA = __DATA__;
   }
 
   // 搜尋不是資料庫欄位的逐字比對。使用者常會一次輸入「蜘蛛人 4D 台中」，
-  // 先保護完整片名（例如「台北物語」），再從剩餘文字抽出地區與影廳格式。
+  // 先保護完整影城名稱與片名（例如「台北物語」），再抽出地區與影廳格式。
   // 特別注意：泛稱 4D 只包含會動的 4DX／MX4D，不能把 ULTRA 3D 誤報成 4D。
   function searchNorm(v) {
     return String(v || "").normalize("NFKC").toLowerCase().replace(/臺/g, "台");
@@ -1167,12 +1167,25 @@ var DATA = __DATA__;
     return searchNorm(v).replace(/[^\p{Letter}\p{Number}]+/gu, "");
   }
 
+  var cinemaSearchAliases = DATA.cinemaSearchAliases || DATA.cinemaAliases || {};
+  function cinemaSearchText(name) {
+    return [name].concat(Object.keys(cinemaSearchAliases).filter(function (alias) {
+      return cinemaSearchAliases[alias] === name;
+    })).map(searchCompact).join(" ");
+  }
+  var searchCinemaNames = Array.from(new Set(C.map(function (c) { return c[0]; })
+    .concat((DATA.coverage || []).map(function (c) { return c.name; }), Object.keys(cinemaSearchAliases))
+    .map(searchCompact).filter(Boolean))).sort(function (a, b) { return b.length - a.length; });
+
   var searchTitles = Array.from(new Set(M.flatMap(function (m) {
     return [searchCompact(m[0]), searchCompact(m[1])];
   }).filter(Boolean))).sort(function (a, b) { return b.length - a.length; });
 
   function parseSearchQuery(q) {
     var work = searchCompact(q);
+    // A movie named Star must not consume part of a full cinema search phrase.
+    var cinema = searchCinemaNames.find(function (name) { return work.indexOf(name) >= 0; }) || null;
+    if (cinema) work = work.replace(cinema, " ");
     var title = searchTitles.find(function (t) {
       return work === t || ((/[\u3400-\u9fff]/.test(t) ? t.length >= 2 : t.length >= 4) && work.indexOf(t) >= 0);
     }) || null;
@@ -1216,10 +1229,11 @@ var DATA = __DATA__;
       return true;
     });
 
-    return { raw: q, title: title, text: searchCompact(work), areas: areaIntent, format: format };
+    return { raw: q, cinema: cinema, title: title, text: searchCompact(work), areas: areaIntent, format: format };
   }
 
   function searchMatches(r, intent) {
+    if (intent.cinema && cinemaSearchText(C[r[0]][0]).indexOf(intent.cinema) < 0) return false;
     if (intent.title && ![M[r[1]][0], M[r[1]][1]].some(function (t) {
       return searchCompact(t).indexOf(intent.title) >= 0;
     })) return false;
@@ -1237,7 +1251,7 @@ var DATA = __DATA__;
     var corpus = searchCompact([
       M[r[1]][0], M[r[1]][1], C[r[0]][0], C[r[0]][1], tag, hall, formats.join(" "),
       Object.keys(DATA.aliases || {}).filter(function (a) { return DATA.aliases[a] === M[r[1]][0]; }).join(" "),
-      Object.keys(DATA.cinemaAliases || {}).filter(function (a) { return DATA.cinemaAliases[a] === C[r[0]][0]; }).join(" ")
+      cinemaSearchText(C[r[0]][0])
     ].join(" "));
     return corpus.indexOf(intent.text) >= 0;
   }
@@ -1936,7 +1950,8 @@ var DATA = __DATA__;
     var covered = (DATA.coverage || []).filter(function (c) {
       return (state.area === "全部" || c.area === state.area) && (!intent.areas || intent.areas.indexOf(c.area) >= 0);
     });
-    var named = covered.filter(function (c) { return intent.text.length >= 2 && searchCompact(c.name).indexOf(intent.text) >= 0; });
+    var cinemaQuery = intent.cinema || intent.text;
+    var named = covered.filter(function (c) { return cinemaQuery.length >= 2 && cinemaSearchText(c.name).indexOf(cinemaQuery) >= 0; });
     if (named.length) covered = named;
     var gaps = covered.filter(function (c) { return selected.some(function (d) {
       return c.dates.indexOf(d) < 0 || (c.failedDates || []).indexOf(d) >= 0;
@@ -2117,8 +2132,8 @@ var DATA = __DATA__;
       var e = el("div", "empty");
       var emptyIntent = state.q ? parseSearchQuery(state.q) : null;
       var wantsMotion = emptyIntent && emptyIntent.format && emptyIntent.format.label === "4D";
-      var qCompact = state.q ? searchCompact(state.q) : "";
-      var matchedCinemas = state.q ? C.filter(function (c) { return searchCompact(c[0]).indexOf(qCompact) >= 0; }) : [];
+      var cinemaQuery = emptyIntent ? emptyIntent.cinema || emptyIntent.text : "";
+      var matchedCinemas = cinemaQuery.length >= 2 ? C.filter(function (c) { return cinemaSearchText(c[0]).indexOf(cinemaQuery) >= 0; }) : [];
       e.appendChild(el("b", null, discoveryUnavailable() ? "所選分類目前不可用"
         : state.brand !== "all" || state.series !== "all" ? "目前條件沒有已核對的分類場次"
         : state.view === "plan" ? "這段時間沒有合適場次"

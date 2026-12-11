@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { matchKey, foldTitle, truncatedTitleKey, trustedMovieMeta } from './lib/common.mjs';
 import { normalizeMovieRecords, canonicalMetadata, MOVIE_ALIASES } from './lib/movie-identity.mjs';
-import { cinemaCoverage, selectScheduleRows, cinemaName, CINEMA_ALIASES } from './lib/cinema-coverage.mjs';
+import { cinemaCoverage, selectScheduleRows, cinemaName, CINEMA_ALIASES, CINEMA_SEARCH_ALIASES } from './lib/cinema-coverage.mjs';
 import { cleanAtmoviesTags } from './lib/schedule-parsers.mjs';
 import { loadDiscovery } from './lib/discovery.mjs';
 
@@ -454,6 +454,7 @@ const payload = {
   coverage,
   aliases: MOVIE_ALIASES,
   cinemaAliases: CINEMA_ALIASES,
+  cinemaSearchAliases: CINEMA_SEARCH_ALIASES,
   updatedAt: new Date().toISOString(),
 };
 
