@@ -66,9 +66,13 @@ node scripts/install-local-skcinemas-task.mjs
 
 安裝器不覆蓋同名既有任務；目前 Windows 必須是台北時區，它不會自行更改系統時區。
 發行版、Linux 使用者與專案位置取自目前 WSL。產生的任務 XML 只留在 gitignored cache，不上傳帳號或電腦名稱。
-Windows launcher 另記錄 WSL 啟動錯誤；XML 使用 UTF-16LE，發行版／Linux 使用者名稱經白名單檢查，
-避免這台 WSL 對排程命令中的引號名稱誤判為找不到發行版。
+新任務直接以 `wsl.exe --cd` 進入目前的 Linux 專案位置，支援 `/home/` 下的 checkout；
+不依賴 CMD 切換到 `\\wsl.localhost` 網路路徑。XML 使用 UTF-16LE，發行版／Linux 使用者名稱經白名單檢查。
 若 Windows 權限禁止建立任務，安裝器停止，不提升權限或停用安全控制。
+
+搬移 WSL 或專案後，請檢查既有任務是否仍啟用，以及 Actions 裡的 `--cd` 是否指向目前的 `main` checkout。
+安裝器遇到同名任務會退出，不會修正舊路徑或恢復曾暫停的任務。維護既有任務時先匯出其定義，
+核對原本的觸發時間、使用者與權限，再修復動作；啟動後確認 `LastTaskResult`、本機紀錄及公開快照時間。
 
 ## 檢查、暫停與移除
 
@@ -81,7 +85,7 @@ Disable-ScheduledTask -TaskName 'Kaiyan-Local-ShinKong'
 ```
 
 - 本機紀錄：`.cache/local-skcinemas/task.log`（約 256 KB 後輪替，保留上一份）。
-- Windows／WSL 啟動紀錄：`.cache/local-skcinemas/windows-task.log`（同樣限制大小並輪替）。
+- WSL 尚未啟動的失敗：查看 Windows 的 `LastTaskResult`；舊 CMD launcher 另有 `.cache/local-skcinemas/windows-task.log`。
 - 本機預覽：`.cache/local-skcinemas/preview.json`。
 - 最近成功上傳：`.cache/local-skcinemas/published.json`（時間、提交、場次數，不含憑證）。
 - 雲端 log 搜尋「本機新光補充」；`site-status.json` 的新光來源會附 `localSnapshotAt`。
