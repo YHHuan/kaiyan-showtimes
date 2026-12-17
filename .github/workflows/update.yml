@@ -33,7 +33,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: 拒絕互斥更新模式
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_only && inputs.refresh_atmovies_only }}
