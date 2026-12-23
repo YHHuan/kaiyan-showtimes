@@ -9,7 +9,11 @@
 //      body: ProgramID / Date / Location（留空＝全部廳）/ CodeControl（留空＝不篩版本）
 //      → 回傳當天各廳場次；此站前端日期選單固定顯示「今天起 14 天」，故直接迴圈 14 天。
 // 全程唯讀 GET/POST 查詢頁與查詢用 AJAX，不觸碰 buyticket_process 等下單流程。
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { politeFetch, saveRecords, normTitle, todayISO } from '../lib/common.mjs';
+import { refreshCinemas } from '../lib/source-refresh.mjs';
 import { identifyMovie } from '../lib/movie-identity.mjs';
 import { parseCenturyMovieEvidence } from '../lib/schedule-parsers.mjs';
 
@@ -20,34 +24,55 @@ const AREA = { Nangang: '台北市', Ximen: '台北市', Beyond: '新北市', Ka
 const TICKET_SITE_FOLDER = { Beyond: 'beyond', Ximen: 'ximen', Kaohsiung: 'kaohsiung' };
 const TICKET_DAYS = 14; // 售票頁日期選單實測固定顯示今天起 14 天
 
-const records = [];
-const { Data: theaters } = await politeFetch(`${BASE}/GetTheaterList`, { asJson: true });
-
-for (const th of theaters.filter((t) => t.item_value)) {
-  const cinema = `喜樂時代影城 ${th.item_name}`;
-  const siteCode = th.item_value;
-  if (TICKET_SITE_FOLDER[siteCode]) {
-    await fetchViaTicketSite(siteCode, cinema);
-  } else {
-    await fetchViaMovieNowApi(siteCode, cinema);
-  }
-  console.log(`  ${cinema}: 累計 ${records.length}`);
+export async function fetchCenturyAsia({ previous = [], status = {}, fetchPage = politeFetch,
+  today = todayISO(), timestamp, log = console.log } = {}) {
+  const response = await fetchPage(BASE + '/GetTheaterList', { asJson: true });
+  if (!Array.isArray(response?.Data) || response.status === false) throw new Error('喜樂時代分館清單無效');
+  const theaters = response.Data.filter(t => t.item_value);
+  if (!theaters.length || theaters.some(t => !Object.hasOwn(AREA, t.item_value) || !t.item_name)
+    || new Set(theaters.map(t => t.item_value)).size !== theaters.length) throw new Error('喜樂時代分館清單未通過核對');
+  return refreshCinemas({ source: 'centuryasia', previous, status, today, timestamp, log,
+    loaders: theaters.map(th => {
+      const cinema = '喜樂時代影城 ' + th.item_name;
+      return { cinema, area: AREA[th.item_value], url: 'https://www.centuryasia.com.tw/', load: () =>
+        TICKET_SITE_FOLDER[th.item_value]
+          ? fetchViaTicketSite(th.item_value, cinema, fetchPage, today)
+          : fetchViaMovieNowApi(th.item_value, cinema, fetchPage) };
+    }),
+  });
 }
 
-await saveRecords(new URL('../data/centuryasia.json', import.meta.url).pathname, records);
+async function main() {
+  const path = fileURLToPath(new URL('../data/centuryasia.json', import.meta.url));
+  let previous = [], status = {};
+  try { previous = JSON.parse(await readFile(path, 'utf8')); } catch {}
+  try { status = JSON.parse(await readFile(new URL('../data/_status.json', import.meta.url), 'utf8')); } catch {}
+  const { records, cinemas } = await fetchCenturyAsia({ previous, status });
+  await saveRecords(path, records, { cinemas, parserVersion: 2 });
+}
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
 
 // www.centuryasia.com.tw 乾淨 JSON API：分店→片單→日期→場次
-async function fetchViaMovieNowApi(siteCode, cinema) {
-  const { Data: rawMovies } = await politeFetch(`${BASE}/GetMovieNow/${siteCode}`, { asJson: true });
+async function fetchViaMovieNowApi(siteCode, cinema, fetchPage) {
+  const records = [];
+  const getData = async url => {
+    const response = await fetchPage(url, { asJson: true });
+    if (!Array.isArray(response?.Data) || response.status === false) throw new Error('喜樂時代場次 API 回應不完整');
+    return response.Data;
+  };
+  const rawMovies = await getData(`${BASE}/GetMovieNow/${siteCode}`);
   for (const mv of (rawMovies || []).filter((m) => m.item_value)) {
-    const { Data: rawDates } = await politeFetch(`${BASE}/GetMovieDate/${siteCode}/${mv.item_value}`, { asJson: true });
+    const rawDates = await getData(`${BASE}/GetMovieDate/${siteCode}/${mv.item_value}`);
     for (const dt of (rawDates || []).filter((d) => d.item_value)) {
-      const { Data: times } = await politeFetch(`${BASE}/GetMovieTime/${siteCode}/${mv.item_value}/${dt.item_value}`, { asJson: true });
+      const times = await getData(`${BASE}/GetMovieTime/${siteCode}/${mv.item_value}/${dt.item_value}`);
       for (const s of times || []) {
         const tag = (s.showname?.match(/\(([^)]+)\)/) || [])[1] || null;
         // API 偶爾回缺 ShowDate/ShowTime 的雜訊列：時間從 showname 補、日期用查詢參數補
         const time = s.ShowTime || (s.showname?.match(/^(\d{1,2}:\d{2})/) || [])[1];
-        if (!time) continue;
+        if (!time && /請選擇/.test(s.showname || '')) continue;
+        if (!/^\d{1,2}:\d{2}$/.test(time || '') || (s.ShowDate && s.ShowDate !== dt.item_value)) {
+          throw new Error('喜樂時代場次日期或時間無法核對');
+        }
         records.push({
           source: 'centuryasia',
           cinema,
@@ -55,7 +80,7 @@ async function fetchViaMovieNowApi(siteCode, cinema) {
           movie: normTitle(mv.item_name),
           sourceMovieId: String(mv.item_value),
           date: s.ShowDate || dt.item_value,
-          time,
+          time: time.padStart(5, '0'),
           hall: s.hall || null,
           tags: tag ? [tag] : [],
           url: 'https://www.centuryasia.com.tw/',
@@ -63,13 +88,15 @@ async function fetchViaMovieNowApi(siteCode, cinema) {
       }
     }
   }
+  return records;
 }
 
 // ticket.centuryasia.com.tw 舊售票系統：片單頁 + 逐片逐日 AJAX 場次查詢
-async function fetchViaTicketSite(siteCode, cinema) {
+async function fetchViaTicketSite(siteCode, cinema, fetchPage, today) {
+  const records = [];
   const folder = TICKET_SITE_FOLDER[siteCode];
   const indexUrl = `${TICKET_BASE}/${folder}/index.aspx`;
-  const indexHtml = await politeFetch(indexUrl);
+  const indexHtml = await fetchPage(indexUrl);
   const movieRe = /movie_timetable\.aspx\?ProgramID=(\d+)&amp;TimeDetail=False"><img src="Uploads\/\d+\.jpg"\s*\/><\/a><div class="trn_text">\s*<div class="trn_mn">\s*<span>([^<]+)<\/span>/g;
   const movies = [];
   const seenId = new Set();
@@ -84,24 +111,19 @@ async function fetchViaTicketSite(siteCode, cinema) {
     let sourceRuntimeMin = null;
     if (identifyMovie({ movie: mv.title }).uncertain) {
       try {
-        const html = await politeFetch(`${TICKET_BASE}/${folder}/movie_timetable.aspx?ProgramID=${mv.id}&TimeDetail=True`);
+        const html = await fetchPage(`${TICKET_BASE}/${folder}/movie_timetable.aspx?ProgramID=${mv.id}&TimeDetail=True`);
         sourceRuntimeMin = parseCenturyMovieEvidence(html, { id: mv.id, movie: mv.title });
       } catch (e) { console.log(`  ${cinema} ${mv.title}：版本仍待確認，${e.message}`); }
     }
     for (let d = 0; d < TICKET_DAYS; d++) {
-      const date = todayISO(d);
-      let rooms;
-      try {
-        rooms = await politeFetch(ashxUrl, {
-          asJson: true,
-          method: 'POST',
-          form: { ProgramID: mv.id, Date: date, Location: '', CodeControl: '' },
-          headers: { Referer: `${TICKET_BASE}/${folder}/movie_timetable.aspx?ProgramID=${mv.id}` },
-        });
-      } catch (e) {
-        console.log(`  ${cinema} ${mv.title} ${date}: ${e.message}`);
-        continue;
-      }
+      const date = new Date(Date.parse(today + 'T00:00:00Z') + d * 86400000).toISOString().slice(0, 10);
+      const rooms = await fetchPage(ashxUrl, {
+        asJson: true,
+        method: 'POST',
+        form: { ProgramID: mv.id, Date: date, Location: '', CodeControl: '' },
+        headers: { Referer: `${TICKET_BASE}/${folder}/movie_timetable.aspx?ProgramID=${mv.id}` },
+      });
+      if (!Array.isArray(rooms)) throw new Error('喜樂時代舊售票場次回應不完整');
       for (const room of rooms || []) {
         for (const s of room.mytime || []) {
           if (!s.ShowTime) continue;
@@ -123,4 +145,5 @@ async function fetchViaTicketSite(siteCode, cinema) {
       }
     }
   }
+  return records;
 }
