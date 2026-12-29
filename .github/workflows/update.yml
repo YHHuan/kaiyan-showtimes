@@ -12,6 +12,10 @@ on:
         description: '只用快取重建網頁（介面更新用，仍執行資料健康檢查與瀏覽器測試）'
         type: boolean
         default: false
+      refresh_local_maps:
+        description: '快取重建時另補台中日日新與親親的官網地圖'
+        type: boolean
+        default: false
       refresh_atmovies_only:
         description: '只重抓開眼備援，其餘沿用原始時間的快取（仍需通過健康檢查與瀏覽器測試）'
         type: boolean
@@ -85,6 +89,12 @@ jobs:
       - name: 快取重建也納入本機新光與秀泰補充
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.rebuild_only || inputs.refresh_atmovies_only) }}
         run: node fetch/local_skcinemas.mjs
+
+      - name: 補齊台中地方影城地圖
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.rebuild_only && inputs.refresh_local_maps }}
+        run: node fetch/cinemas.mjs --maps-only
+        timeout-minutes: 2
+        continue-on-error: true
 
       # 即使是介面快取重建，也不能沿用尚未核對電影版本的舊 metadata。
       # 快取已升級時不打網路；每日完整抓取完成後也會直接略過。

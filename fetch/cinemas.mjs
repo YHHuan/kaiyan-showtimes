@@ -9,7 +9,7 @@
 //   3. 國賓（9館）、美麗新（2館）、府中15：官網是 server-rendered 純 HTML，地址現抓，
 //      再用 Nominatim 地理編碼補經緯度。
 //   4. 台中地方影城：王牌由官網地址做 Nominatim POI 比對；日日新與親親官網直接內嵌
-//      Google Maps 精確座標，因此不必猜測或依賴第三方戲院名單。
+//      Google Maps 位置，因此不必猜測或依賴第三方戲院名單。
 //   5. 新光（5館）、喜樂時代（4館）、in89（2館）、樂聲（1館）、威秀含MUVIE（20館）、
 //      以及其餘藝文/獨立館（10館）：官網不是 SPA 動態渲染就是沒有可靠端點，改用
 //      開眼電影網（atmovies.com.tw）的戲院場次頁——那頁面固定有純文字「地址:」「電話:」
@@ -27,9 +27,15 @@
 // （已知時也必要）要跟我們已知地址一致，結果類型不能是籠統的道路／行政區界——查不到
 // 就是查不到，寧可 lat/lng 留 null 也不要拿路口中點或同名分店的座標充數。
 import { politeFetch } from '../lib/common.mjs';
-import { writeFile, mkdir, readFile } from 'node:fs/promises';
+import { writeFile, mkdir, readFile, rename } from 'node:fs/promises';
+import { collectLocations, hasLocation, mergeLocations } from '../lib/cinema-locations.mjs';
 
 const OUT_PATH = new URL('../data/cinemas.json', import.meta.url).pathname;
+
+const mapsOnly = process.argv.includes('--maps-only');
+let previous = {};
+try { previous = JSON.parse(await readFile(OUT_PATH, 'utf8')); }
+catch (error) { if (error.code !== 'ENOENT') throw error; }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const stripHtml = (s) => (s || '').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
@@ -76,6 +82,9 @@ function pickHit(results, { city, district, requireNonRoad }) {
 
 // 查不到就回 null（lat/lng 留白），絕不用附近地標或同名分店的座標頂替。
 async function geocode(cinemaName, address) {
+  // 讓合併步驟保留同地址的座標與精度，不重複查詢地理編碼服務。
+  const cached = previous[cinemaName];
+  if (hasLocation(cached) && cached.address === address) return null;
   const city = cityOf(address);
   const district = districtOf(address);
 
@@ -96,10 +105,10 @@ async function geocode(cinemaName, address) {
   return null;
 }
 
-const records = {};
+const current = Object.create(null);
 function addRecord(name, fields) {
-  if (records[name]) { console.log(`  [警告] 重複的影城名稱，後者覆蓋前者: ${name}`); }
-  records[name] = fields;
+  if (current[name]) { console.log(`  [警告] 重複的影城名稱，後者覆蓋前者: ${name}`); }
+  current[name] = fields;
 }
 
 // ============================================================
@@ -246,12 +255,16 @@ async function fetchTaichungLocalOfficial() {
   ];
 
   for (const page of pages) {
-    const html = await politeFetch(page.url);
+    let html;
+    try { html = await politeFetch(page.url, { timeoutMs: 8000 }); }
+    catch (error) { console.warn(page.name, error.message); continue; }
     const address = stripHtml(html.match(page.addressRe)?.[1]);
     const phone = html.match(page.phoneRe)?.[1] || null;
     // Google Maps embed 的 !2d經度!3d緯度由官網直接提供。
     const map = html.match(/google\.com\/maps\/embed\?[^"']*!2d([\d.]+)!3d([\d.]+)/i);
     addRecord(page.name, {
+      // 嵌入地圖可能提供畫面中心，只顯示約略距離。
+      geoPrecision: 'road',
       lat: map ? Number(map[2]) : null,
       lng: map ? Number(map[1]) : null,
       address: address || null,
@@ -263,6 +276,7 @@ async function fetchTaichungLocalOfficial() {
     console.log(`[台中地方影城] ${page.name}: ${address || '查無地址'} -> ${map ? `${map[2]},${map[1]}` : '查無座標'}`);
   }
 
+  if (mapsOnly) return;
   {
     const name = '王牌映画影城';
     const url = 'https://www.acecinema.com.tw/menupage/7/%E5%BD%B1%E5%9F%8E%E8%B3%87%E8%A8%8A';
@@ -354,11 +368,15 @@ const ATMOVIES_CINEMAS = {
 async function fetchAtmoviesAddresses() {
   const entries = Object.entries(ATMOVIES_CINEMAS);
   console.log(`[開眼代抓地址] 共 ${entries.length} 館`);
+  // 地址是附加資料。即使開眼逾時，也不要佔用整輪場次更新的時間。
+  const deadline = Date.now() + 90_000;
   for (const [code, { name, region }] of entries) {
+    if (Date.now() > deadline) { console.warn('地址更新超時，未更新的館保留快取'); break; }
+    if (hasLocation(previous[name]) && Date.now() - Date.parse(previous[name].addressCheckedAt) < 30 * 86400000) continue;
     const url = `https://www.atmovies.com.tw/showtime/${code}/${region}/`;
     let html;
     try {
-      html = await politeFetch(url);
+      html = await politeFetch(url, { timeoutMs: 6000 });
     } catch (e) {
       console.log(`  ${name}: ${e.message}`);
       continue;
@@ -379,6 +397,7 @@ async function fetchAtmoviesAddresses() {
       address,
       phone,
       transit: null,
+      addressCheckedAt: new Date().toISOString(),
       source: geo ? `atmovies-theater-page+nominatim(${geo.method})` : 'atmovies-theater-page (查無座標)',
       url,
     });
@@ -387,30 +406,12 @@ async function fetchAtmoviesAddresses() {
 }
 
 // ============================================================
-await fetchShowtimes();
-await fetchAmbassador();
-await fetchMiranew();
-await fetchArthouseOfficial();
-await fetchTaichungLocalOfficial();
-await fetchAtmoviesAddresses();
-
-// 這支是整檔覆寫，查不到座標的會寫成 null。但 fetch/geocode_fill.mjs 之後會把缺的補上，
-// 直接覆寫等於每跑一次就把補好的座標清光。所以先讀回舊檔，保留我們這輪查不到、
-// 但先前已經有值的座標——寧可留著舊座標（戲院不會搬家），也不要每輪自己砍掉重練。
-try {
-  const prev = JSON.parse(await readFile(OUT_PATH, 'utf8'));
-  for (const [name, old] of Object.entries(prev)) {
-    const cur = records[name];
-    if (!cur) continue;
-    if ((cur.lat == null || cur.lng == null) && old.lat != null && old.lng != null) {
-      cur.lat = old.lat;
-      cur.lng = old.lng;
-      cur.geoPrecision = old.geoPrecision;
-      cur.source = old.source || cur.source;
-      cur.keptFromPrevious = true;
-    }
-  }
-} catch {}
+await collectLocations(mapsOnly ? [fetchTaichungLocalOfficial] : [
+  fetchShowtimes, fetchTaichungLocalOfficial, fetchAmbassador,
+  fetchMiranew, fetchArthouseOfficial, fetchAtmoviesAddresses,
+]);
+if (!Object.keys(current).length) throw new Error('沒有取得影城位置資料，保留原快取');
+const records = mergeLocations(previous, current);
 
 const total = Object.keys(records).length;
 const withLatLng = Object.values(records).filter((r) => r.lat != null && r.lng != null).length;
@@ -418,7 +419,8 @@ const withAddress = Object.values(records).filter((r) => r.address).length;
 const missing = Object.entries(records).filter(([, r]) => r.lat == null || r.lng == null).map(([n]) => n);
 
 await mkdir(new URL('../data/', import.meta.url).pathname, { recursive: true });
-await writeFile(OUT_PATH, JSON.stringify(records, null, 1));
+await writeFile(OUT_PATH + '.tmp', JSON.stringify(records, null, 1));
+await rename(OUT_PATH + '.tmp', OUT_PATH);
 
 console.log(`\n${OUT_PATH}`);
 console.log(`總影城數: ${total}`);
