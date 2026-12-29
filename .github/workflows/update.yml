@@ -82,7 +82,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_atmovies_only }}
         run: node fetch/atmovies.mjs
 
-      - name: 快取重建也納入本機新光補充
+      - name: 快取重建也納入本機新光與秀泰補充
         if: ${{ github.event_name == 'workflow_dispatch' && (inputs.rebuild_only || inputs.refresh_atmovies_only) }}
         run: node fetch/local_skcinemas.mjs
 

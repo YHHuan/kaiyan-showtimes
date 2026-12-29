@@ -1,14 +1,25 @@
-# 新光本機 JSON 補充
+# 新光與秀泰本機 JSON 補充
 
 新光公開場次在本機可取得，但 GitHub-hosted runner 曾持續連線失敗。
-本機只負責五館的公開查詢與 JSON 上傳；網站建置、測試與部署仍在 GitHub 執行。
+本機負責新光五館、秀泰十五館的公開查詢與 JSON 上傳；網站建置、測試與部署仍在 GitHub 執行。
 不使用 LLM、付費代理、會員登入、訂票操作或 self-hosted runner。
 
 ```text
-Windows 05:05 / 17:05 → WSL 抓新光五館 → local-showtimes 分支的一份 JSON
+Windows 05:05 / 17:05 → WSL 分別更新兩個獨立資料分支
                                              ↓ 唯讀、驗證
 GitHub 05:17 / 17:17 → 官方＋開眼 → 納入本機 JSON → 測試 → GitHub Pages
 ```
+
+## 秀泰補充
+
+同一排程依序執行兩支上傳器，任一失敗仍執行另一支。新光沿用原分支與格式。
+秀泰單獨使用 `local-showtimes-official/showtimes.json`，只存放公開場次白名單欄位。
+雲端驗證大小、時間、館別與每一筆場次，從內建名冊重建售票連結。
+只採用比雲端現有版本新、26 小時內且 15 館均有未來或當日場次的快照。
+快照過期或損毀時沿用原本的官方與開眼選擇機制，不改寫抓取時間。
+
+用 `node scripts/publish-local-showtimes.mjs` 預覽。首次建立專用資料分支才加
+`--publish --bootstrap`，後續手動更新只加 `--publish`。以下安裝與驗證細節以新光為例。
 
 ## 成本與限制
 
