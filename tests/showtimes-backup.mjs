@@ -236,7 +236,7 @@ test('手動只刷新開眼不改排程，不和快取重建混用，也不跳�
       assert.equal(condition('拒絕互斥更新模式', event, rebuild, refresh), manual && rebuild && refresh);
       assert.equal(condition('抓取所有來源', event, rebuild, refresh), !manual || (!rebuild && !refresh));
       assert.equal(condition('只重抓開眼備援', event, rebuild, refresh), manual && refresh);
-      assert.equal(condition('快取重建也納入本機新光補充', event, rebuild, refresh), manual && (rebuild || refresh));
+      assert.equal(condition('快取重建也納入本機新光與秀泰補充', event, rebuild, refresh), manual && (rebuild || refresh));
     }
   }
   assert.match(workflow, /cron: '17 21 \* \* \*'/);
