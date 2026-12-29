@@ -126,3 +126,22 @@ test('整支抓取器失敗會撤銷上一輪成功狀態，保留時間戳並�
     assert.deepEqual(selectScheduleRows([official, backup], after).map(r => r.source), ['atmovies']);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test('位置來源失敗不連累其他影城，缺館保留原座標與精度', async () => {
+  const { collectLocations, mergeLocations } = await import('../lib/cinema-locations.mjs');
+  const old = { lat: 25, lng: 121, geoPrecision: 'road', address: '舊址' };
+  const current = {}, warnings = [];
+  await collectLocations([
+    async function first() { throw new Error('HTTP 403'); },
+    async function second() { current.親親 = { lat: 24.16, lng: 120.69 }; },
+  ], message => warnings.push(message));
+  assert.match(warnings[0], /first.*403/);
+  const merged = mergeLocations({ 秀泰: old, 國賓: old, 搬遷: old }, {
+    ...current, 國賓: { address: '舊址', lat: 0, lng: 0 }, 搬遷: { address: '新址' },
+  });
+  assert.deepEqual(merged.秀泰, old);
+  assert.deepEqual(merged.親親, current.親親);
+  assert.equal(merged.國賓.lat, 25);
+  assert.equal(merged.國賓.geoPrecision, 'road');
+  assert.equal(merged.搬遷.lat, null);
+});
